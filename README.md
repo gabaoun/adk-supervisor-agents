@@ -2,7 +2,7 @@
   <img src="docs/hero.png" alt="CabaModel Hero Image" width="100%">
 </div>
 
-# CabaModel: Gemini-Native Agent Orchestration
+# CabaModel: Gemini Supervisor Agent on Google ADK
 
 <p align="center">
   <img src="https://github.com/gabaoun/CabaModel/actions/workflows/ci.yml/badge.svg" />
@@ -11,226 +11,182 @@
   <img src="https://img.shields.io/badge/Powered_by-Gemini-blue?style=for-the-badge&logo=google-gemini" />
 </p>
 
-> **🌟 If you find this project useful, please consider giving it a star! It helps the project grow.**
+A small, tested demo of multi-agent orchestration with the **Google Agent Development Kit (ADK)**
+behind a **FastAPI** endpoint. A Gemini **supervisor agent** decides, through native function
+calling, whether to delegate a request to one of two sub-agents (a time/date agent with clock
+tools, and a general support agent), then writes the final answer from their replies.
 
-AI agent orchestration framework built on the **Google Agent Development Kit (ADK)**, exposed through a **FastAPI** REST interface. CabaModel decouples agent definition, execution, and infrastructure behind a hexagonal (ports & adapters) architecture, delivering a resilient, schema-validated layer for running Gemini-native agents with tool-calling loops.
+It is a compact portfolio project, not a general-purpose framework: three agents, one endpoint,
+in-memory sessions, single process.
 
-**Live Demo:** [cabamodel.onrender.com/ui](https://cabamodel.onrender.com/ui) — minimal chat interface, talk to the agents directly.
-Raw API docs (Swagger) at [/docs](https://cabamodel.onrender.com/docs).
+**Live Demo:** [cabamodel.onrender.com/ui](https://cabamodel.onrender.com/ui) (Render free tier,
+cold starts can take ~1 min; 5 requests/hour per client). Swagger at
+[/docs](https://cabamodel.onrender.com/docs).
 
 ---
 
-## 🚀 Quickstart
+## What it actually does
 
-Clone and run the agents locally:
+- **Supervisor delegation (agent-as-tool).** `Supervisor_Agent` gets two async tools,
+  `ask_temporal_agent` and `ask_c4b4_agent`. When the model calls one, the tool runs a complete,
+  separate sub-agent through the same ADK `Runner` and returns its text to the supervisor. The
+  model chooses whether and which tool to call; the code does not route by keywords. A test
+  (`tests/test_supervisor_delegation.py`) drives the real ADK Runner with fake LLMs to prove the
+  function-call -> sub-agent -> answer round trip.
+- **Retry on transient errors only.** `tenacity`, 3 attempts, exponential backoff (4-10 s), applied
+  per agent run. Retries on HTTP 429/500/502/503/504 from the Gemini API (read from the
+  `google-genai` error's status code, not by matching message text), `TimeoutError` and
+  `ConnectionError`. 400/401/403 and our own bugs fail fast.
+- **Model fallback.** If the primary model returns 404 or still returns 5xx after the retries, the
+  run is attempted once on `gemini-flash-lite-latest`. Quota errors (429) do not fall back.
+- **Graceful sub-agent failure.** If a sub-agent fails, its tool returns a short "unavailable"
+  message to the supervisor instead of failing the whole turn.
+- **Proper HTTP errors.** Failures are re-raised, never returned as a 200 with error text. `/chat`
+  maps quota exhaustion to `503` + `Retry-After` and other upstream failures to `502`, with a
+  generic message; the raw exception only goes to the server log.
+- **Per-client rate limit.** In-memory sliding window on `/chat` (default 5 requests/hour/client).
+  Behind a proxy the client is taken from `X-Forwarded-For`, counting `TRUSTED_PROXY_HOPS` entries
+  from the right, so a caller cannot dodge the limit by sending a fake first entry. Single process,
+  resets on restart; fine for a demo, not for multi-instance production.
+- **Input bounds.** `message` must be 1-2000 characters (422 otherwise).
+- **Validated agent definitions.** Agents are Pydantic v2 `AgentConfig` objects, validated at
+  import time.
+
+### Known limits
+
+- Each agent run uses a fresh `InMemorySessionService`: no conversation memory between requests.
+- Retries wrap a whole agent run, so a retry can repeat tool calls already made in that run.
+- Adding a sub-agent means defining an `AgentConfig` **and** a delegation tool on the supervisor.
+- `agent_type` in the request body is accepted for backward compatibility and ignored.
+- The correct `TRUSTED_PROXY_HOPS` for Render is set to 1 in `render.yaml`; it has not been
+  confirmed against the live proxy chain.
+
+---
+
+## Quickstart
 
 ```bash
 git clone https://github.com/gabaoun/CabaModel.git
 cd CabaModel
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
+python -m venv .venv
+# Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
+pip install -e ".[test]"
 
-# Run the FastAPI server
-uvicorn main:app --reload
+cp .env.example .env        # then set GOOGLE_API_KEY
+python main.py              # http://127.0.0.1:8000/ui and /docs
 ```
-*The API and Swagger docs will be available at `http://localhost:8000/docs`.*
 
----
+Run the checks used in CI:
 
-## Key Capabilities
+```bash
+python -m pytest -q
+pip install ruff mypy && ruff check . && mypy src/
+```
 
-- **ADK Runner Execution:** Built on the `Runner` pattern with `InMemorySessionService`, handling agentic loops, event streams, and native tool calling end-to-end.
-- **Hexagonal Architecture:** Strict separation between **Domain** (`AgentConfig` schemas), **Application** (agent definitions), and **Infrastructure** (ADK adapters, HTTP layer).
-- **Schema-Validated Configuration:** Agent definitions are Pydantic v2 models with enforced constraints — name length, model selection, description, instruction, and tool registration.
-- **Asynchronous & Non-Blocking:** Full `asyncio` pipeline; synchronous tools are bridged via `asyncio.to_thread` to keep the event loop unblocked.
-- **Resilience:** Standardized retry policy (3 attempts, exponential backoff 4–10s) around external model calls.
-- **Type-Safe Tooling:** Strict mypy compliance and ruff enforcement with a 100-column line length.
-- **Pluggable Agent Registry:** New agents are registered by defining an `AgentConfig` in the application layer — no infrastructure changes required.
+The test suite needs no API key or network: the model calls are faked.
 
----
+### Programmatic usage
 
-## Design Decisions
+```python
+import asyncio
 
-- **Hexagonal Architecture (Ports & Adapters):** Domain schemas, agent definitions, and ADK infrastructure are strictly layered so the ADK SDK — or the LLM provider behind it — can be swapped without touching agent logic or the HTTP layer.
-- **Pydantic v2 for Agent Configuration:** `AgentConfig` is schema-validated at definition time, not at request time. Malformed agent definitions fail at import/startup, never mid-request.
-- **`asyncio.to_thread` for Sync Tool Bridging:** ADK tool functions are plain sync callables; bridging them through a thread pool keeps the single event loop unblocked instead of forcing every tool to be rewritten async.
-- **Retry at the Model-Call Boundary, Not the Request Boundary:** `tenacity`-backed exponential backoff wraps only the external Gemini call, so a 429/`RESOURCE_EXHAUSTED` is retried without re-running already-completed tool calls in the same turn.
-- **Pluggable Agent Registry over a Central Dispatcher:** New agents register themselves as `AgentConfig` instances in the application layer — no changes to `infrastructure/api.py` or the ADK adapter are needed to add one.
+from src.cabamodel.application.supervisor_agent import supervisor_config
+from src.cabamodel.infrastructure.agent_service import run_agent_async
 
----
+print(asyncio.run(run_agent_async(supervisor_config, "What day is it today?")))
+```
 
-## Tech Stack
-
-| Layer            | Technology                                        |
-| :--------------- | :------------------------------------------------ |
-| Runtime          | Python >= 3.14                                    |
-| Agent Framework  | google-adk (>= 1.23.0)                            |
-| LLM              | Gemini (`google-generativeai` >= 0.8.6)           |
-| API Framework    | FastAPI + uvicorn                                 |
-| Validation       | Pydantic v2 + pydantic-settings                   |
-| Resilience       | tenacity (exponential backoff)                    |
-| Config           | python-dotenv                                     |
-| Tooling          | mypy (strict), ruff                               |
+`run_agent_async` returns the agent's text or raises the upstream error after retry/fallback.
 
 ---
 
 ## Architecture
 
-```mermaid
-graph TD
-    A["HTTP Layer<br/>infrastructure/api.py<br/>FastAPI POST /chat"] --> B
-    B["Infrastructure Adapters<br/>agent_service.py<br/>AgentFactory, async_tool, run_agent_async, standard_retry"] -->|instantiates| C
-    C["Application Agents<br/>temporal_agent.py (time/date tools)<br/>c4b4_bot.py (community support)"] -->|defined by| D
-    D["Domain Schemas<br/>models.py — AgentConfig (Pydantic v2)"]
-```
-
-### Execution Flow
+Code is split into `domain` (the `AgentConfig` schema), `application` (agent definitions and the
+supervisor's delegation tools) and `infrastructure` (ADK runner, retry/fallback, HTTP layer). The
+layering is loose: the supervisor's tools call the infrastructure runner directly.
 
 ```mermaid
 flowchart TD
-    A["POST /chat { message, agent_type }"] --> B{"validate agent_type"}
-    B --> C["select agent: temporal | c4b4"]
-    C --> D["run_agent_async(agent, message)"]
-    D --> E["ADK Runner (auto_create_session)"]
-    E --> F["agentic loop: model ↔ tools<br/>(Gemini function calling)"]
-    F --> G["sync tools bridged via asyncio.to_thread"]
-    G --> H["collect text events from stream"]
-    H --> I{"429 / RESOURCE_EXHAUSTED?"}
-    I -->|yes| J["retry, exponential backoff"]
-    J --> E
-    I -->|no| K["{ response, agent_name }"]
+    A["POST /chat {message}"] --> RL{"rate limit<br/>(per client)"}
+    RL -->|over limit| R429["429"]
+    RL --> S["run_agent_async(Supervisor_Agent)"]
+    S --> R["ADK Runner: Gemini function-calling loop<br/>(retry on 429/5xx/timeouts, fallback on 404/5xx)"]
+    R -->|tool call| T1["ask_temporal_agent -> Temporal_Tool_Agent<br/>(get_current_time, get_current_weekday)"]
+    R -->|tool call| T2["ask_c4b4_agent -> C4B4_Assistant"]
+    T1 --> R
+    T2 --> R
+    R --> OK["200 {response, agent_name}"]
+    R -->|quota exhausted| E503["503 + Retry-After"]
+    R -->|other upstream failure| E502["502"]
 ```
-
-### Project Structure
 
 ```text
 CabaModel/
-├── main.py                                # Entry point (env check + uvicorn)
+├── main.py                              # local entry point (env check + uvicorn)
+├── render.yaml                          # Render blueprint
 ├── src/cabamodel/
-│   ├── domain/
-│   │   └── models.py                      # AgentConfig Pydantic schema
+│   ├── domain/models.py                 # AgentConfig (Pydantic v2)
 │   ├── application/
-│   │   ├── temporal_agent.py              # Time/date agent (tool-enabled)
-│   │   └── c4b4_bot.py                    # Community support agent
+│   │   ├── supervisor_agent.py          # supervisor + async delegation tools
+│   │   ├── temporal_agent.py            # time/date agent with clock tools
+│   │   └── c4b4_bot.py                  # support agent (no tools)
 │   └── infrastructure/
-│       ├── agent_service.py               # AgentFactory, Runner, retry policy
-│       └── api.py                         # FastAPI application
-├── .env.example
-└── pyproject.toml
+│       ├── agent_service.py             # AgentFactory, Runner, retry, fallback
+│       ├── api.py                       # FastAPI app, rate limit, error mapping
+│       └── static/index.html            # chat UI served at /ui
+└── tests/
 ```
+
+## Agents
+
+| Agent                 | Model                 | Tools                                        |
+| :-------------------- | :-------------------- | :------------------------------------------- |
+| `Supervisor_Agent`    | `gemini-flash-latest` | `ask_temporal_agent`, `ask_c4b4_agent`       |
+| `Temporal_Tool_Agent` | `gemini-flash-latest` | `get_current_time`, `get_current_weekday`    |
+| `C4B4_Assistant`      | `gemini-flash-latest` | none                                         |
+
+Fallback model for all agents: `gemini-flash-lite-latest`.
 
 ---
 
-## Getting Started
-
-### Prerequisites
-
-- Python >= 3.14
-- A Google API key with access to the Gemini models
-
-### Quickstart
-
-```bash
-git clone <REPOSITORY_URL>
-cd CabaModel
-
-python -m venv venv
-# Windows
-venv\Scripts\activate
-# Linux/macOS
-source venv/bin/activate
-
-pip install -e .
-```
-
-Create your environment file and add your API key:
-
-```bash
-cp .env.example .env
-# Set GOOGLE_API_KEY=<your_key>
-```
-
-Start the API:
-
-```bash
-python main.py
-```
-
-Interactive OpenAPI documentation is available at `http://127.0.0.1:8000/docs`.
-
-### Programmatic Usage
-
-The orchestration service can be used directly from Python code:
-
-```python
-from src.cabamodel.application.temporal_agent import root_agent
-from src.cabamodel.infrastructure.agent_service import run_agent_async
-
-async def main():
-    response = await run_agent_async(root_agent, "What time is it now?")
-    print(f"Agent Response: {response}")
-```
-
-The `run_agent_async` contract handles the tool-calling loop and event stream automatically.
-
----
-
-## Configuration & Environment Variables
-
-| Variable          | Default   | Description                                      |
-| :---------------- | :-------- | :----------------------------------------------- |
-| `GOOGLE_API_KEY`  | *(required)* | API key for Gemini model access. The server refuses to start without it. |
-| `ADK_LOG_LEVEL`   | `INFO`    | Logging verbosity for the ADK runtime.           |
-
----
-
-## API Reference
+## API
 
 ### `POST /chat`
 
-Routes a user message to a registered agent and returns its generated response.
-
-**Request body:**
-
 ```json
-{
-  "message": "What time is it now?",
-  "agent_type": "temporal"
-}
+{ "message": "What time is it now?" }
 ```
 
-| Field        | Type   | Required | Description                                          |
-| :----------- | :----- | :------- | :--------------------------------------------------- |
-| `message`    | string | yes      | User prompt to dispatch to the agent.                |
-| `agent_type` | string | no       | Agent selector: `"temporal"` or `"c4b4"`. Defaults to `"temporal"`. |
-
-**Response body:**
-
 ```json
-{
-  "response": "It is currently 14:32:05.",
-  "agent_name": "Temporal_Tool_Agent"
-}
+{ "response": "It is currently 14:32:05 UTC.", "agent_name": "Supervisor_Agent" }
 ```
 
-**Error responses:** `400` for an invalid `agent_type`; `500` for execution failures.
+| Status | When |
+| :----- | :--- |
+| `200`  | Agent answered |
+| `422`  | `message` missing, empty or over 2000 characters |
+| `429`  | Per-client rate limit hit |
+| `502`  | Upstream model failure after retries/fallback |
+| `503`  | Gemini quota exhausted (`Retry-After` header set) |
 
 ### `GET /`
 
-Health probe returning service status and documentation link.
+Status probe. `GET /ui` serves the chat page, `GET /docs` the OpenAPI UI.
 
----
+## Configuration
 
-## Registered Agents
+| Variable                   | Default      | Description |
+| :------------------------- | :----------- | :---------- |
+| `GOOGLE_API_KEY`           | *(required)* | Gemini API key. `main.py` refuses to start without it; under plain `uvicorn` a missing key surfaces as `502` on `/chat`. |
+| `CHAT_RATE_LIMIT_PER_HOUR` | `5`          | Requests per client per hour on `/chat`. |
+| `TRUSTED_PROXY_HOPS`       | `0`          | Reverse proxies that append to `X-Forwarded-For`. `0` ignores the header (direct connections); `render.yaml` sets `1`. |
 
-| Agent                  | Model                | Tools                                   | Use Case                              |
-| :--------------------- | :------------------- | :-------------------------------------- | :------------------------------------ |
-| `Temporal_Tool_Agent`  | `gemini-flash-latest`| `get_current_time`, `get_current_weekday` | Real-time system clock queries      |
-| `C4B4_Assistant`       | `gemini-flash-latest`| —                                       | Automated community support for the C4B4 ecosystem |
+## Tech stack
 
----
+Python 3.14+, google-adk, google-genai, FastAPI + uvicorn, Pydantic v2, tenacity, python-dotenv;
+pytest, ruff, mypy (strict) in CI.
 
 ## License
 
-Distributed under the **Apache 2.0** License. See `LICENSE` for details.
+Apache 2.0. See `LICENSE`.

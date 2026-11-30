@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 from collections import defaultdict
@@ -8,7 +9,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src.cabamodel.application.supervisor_agent import supervisor_config
-from src.cabamodel.infrastructure.agent_service import run_agent_async
+from src.cabamodel.infrastructure.agent_service import is_quota_error, run_agent_async
+
+logger = logging.getLogger(__name__)
+
+QUOTA_RETRY_AFTER_SECONDS = 60
 
 app = FastAPI(
     title="CabaModel API",
@@ -84,7 +89,16 @@ async def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
             response=response,
             agent_name=supervisor_config.name
         )
-    except HTTPException:
-        raise
-    except Exception as e:  # noqa: BLE001 - final boundary, converts any failure into a 500
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception as exc:
+        # Final boundary. The raw exception can carry provider payloads, model
+        # names or key/project hints, so it goes to the server log only.
+        logger.exception("Agent run failed")
+        if is_quota_error(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="The model quota is exhausted. Please try again shortly.",
+                headers={"Retry-After": str(QUOTA_RETRY_AFTER_SECONDS)},
+            ) from None
+        raise HTTPException(
+            status_code=502, detail="The upstream model request failed."
+        ) from None

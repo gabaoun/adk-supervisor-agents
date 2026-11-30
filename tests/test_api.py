@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import errors
 
 import src.cabamodel.infrastructure.api as api_module
 from src.cabamodel.infrastructure.api import app
@@ -48,16 +49,33 @@ def test_chat_routes_to_the_supervisor_agent(monkeypatch):
     assert body["agent_name"] == "Supervisor_Agent"
 
 
-def test_chat_returns_500_when_the_agent_run_raises(monkeypatch):
-    async def failing_run_agent_async(agent, message):
-        raise RuntimeError("boom")
+def _failing_with(exc):
+    async def failing_run_agent_async(config, message):
+        raise exc
 
-    monkeypatch.setattr(api_module, "run_agent_async", failing_run_agent_async)
+    return failing_run_agent_async
 
-    response = client.post("/chat", json={"message": "hi", "agent_type": "c4b4"})
 
-    assert response.status_code == 500
-    assert "boom" in response.json()["detail"]
+def test_chat_maps_upstream_failure_to_502_without_leaking_details(monkeypatch):
+    secret = "project=my-gcp-project key=AIza-not-for-users"
+    monkeypatch.setattr(api_module, "run_agent_async", _failing_with(RuntimeError(secret)))
+
+    response = client.post("/chat", json={"message": "hi"})
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "The upstream model request failed."
+    assert secret not in response.text
+
+
+def test_chat_maps_quota_exhaustion_to_503_with_retry_after(monkeypatch):
+    quota = errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}})
+    monkeypatch.setattr(api_module, "run_agent_async", _failing_with(quota))
+
+    response = client.post("/chat", json={"message": "hi"})
+
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == str(api_module.QUOTA_RETRY_AFTER_SECONDS)
+    assert "RESOURCE_EXHAUSTED" not in response.text
 
 
 def test_chat_allows_requests_up_to_the_configured_limit(monkeypatch):

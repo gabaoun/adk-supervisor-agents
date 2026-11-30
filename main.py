@@ -9,7 +9,7 @@ load_dotenv()
 def start_api():
     """Starts the FastAPI server."""
     print("Starting CabaModel API...")
-    uvicorn.run("src.cabamodel.infrastructure.api:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("src.cabamodel.infrastructure.api:app", host="127.0.0.1", port=8000, reload=True)
 
 if __name__ == "__main__":
     # Ensure API Key is configured before starting

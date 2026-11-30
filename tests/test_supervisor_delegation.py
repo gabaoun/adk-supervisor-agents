@@ -36,7 +36,7 @@ class _FakeSupervisorLlm(BaseLlm):
 
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
-    ) -> AsyncGenerator[LlmResponse, None]:
+    ) -> AsyncGenerator[LlmResponse]:
         last = llm_request.contents[-1]
         responses = [p.function_response for p in last.parts or [] if p.function_response]
         if responses:
@@ -52,7 +52,7 @@ class _FakeSupervisorLlm(BaseLlm):
 class _FakeTemporalLlm(BaseLlm):
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
-    ) -> AsyncGenerator[LlmResponse, None]:
+    ) -> AsyncGenerator[LlmResponse]:
         yield _text("It is 12:00 UTC.")
 
 

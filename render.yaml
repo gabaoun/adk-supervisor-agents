@@ -10,3 +10,9 @@ services:
         sync: false
       - key: CHAT_RATE_LIMIT_PER_HOUR
         value: "5"
+      # Render's proxy appends the connecting IP to X-Forwarded-For. 1 = key the
+      # rate limit on that last entry, never on the client-supplied first one.
+      # If the deployed chain turns out to append more than one hop (check by
+      # sending a fake X-Forwarded-For and logging the header), raise this.
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"

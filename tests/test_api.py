@@ -108,6 +108,64 @@ def test_chat_blocks_requests_beyond_the_configured_limit(monkeypatch):
     assert "Rate limit exceeded" in response.json()["detail"]
 
 
+def _ok_agent(monkeypatch):
+    async def fake_run_agent_async(config, message):
+        return "ok"
+
+    monkeypatch.setattr(api_module, "run_agent_async", fake_run_agent_async)
+
+
+def test_spoofed_forwarded_for_cannot_dodge_the_limit_behind_a_proxy(monkeypatch):
+    monkeypatch.setattr(api_module, "RATE_LIMIT_PER_HOUR", 1)
+    monkeypatch.setattr(api_module, "TRUSTED_PROXY_HOPS", 1)
+    _ok_agent(monkeypatch)
+
+    # The proxy appends the real peer (203.0.113.7); the client rotates the
+    # first entry on every request.
+    first = client.post(
+        "/chat", json={"message": "hi"}, headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.7"}
+    )
+    second = client.post(
+        "/chat", json={"message": "hi"}, headers={"X-Forwarded-For": "2.2.2.2, 203.0.113.7"}
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def test_distinct_clients_behind_the_proxy_get_separate_buckets(monkeypatch):
+    monkeypatch.setattr(api_module, "RATE_LIMIT_PER_HOUR", 1)
+    monkeypatch.setattr(api_module, "TRUSTED_PROXY_HOPS", 1)
+    _ok_agent(monkeypatch)
+
+    for ip in ("203.0.113.7", "198.51.100.9"):
+        response = client.post("/chat", json={"message": "hi"}, headers={"X-Forwarded-For": ip})
+        assert response.status_code == 200
+
+
+def test_forwarded_for_is_ignored_without_a_trusted_proxy(monkeypatch):
+    monkeypatch.setattr(api_module, "RATE_LIMIT_PER_HOUR", 1)
+    monkeypatch.setattr(api_module, "TRUSTED_PROXY_HOPS", 0)
+    _ok_agent(monkeypatch)
+
+    assert client.post(
+        "/chat", json={"message": "hi"}, headers={"X-Forwarded-For": "1.1.1.1"}
+    ).status_code == 200
+    assert client.post(
+        "/chat", json={"message": "hi"}, headers={"X-Forwarded-For": "2.2.2.2"}
+    ).status_code == 429
+
+
+def test_idle_clients_are_evicted_from_the_log():
+    api_module._check_rate_limit("old-client", now=1000.0)
+    later = 1000.0 + api_module._RATE_LIMIT_WINDOW_SECONDS + 1
+
+    api_module._check_rate_limit("new-client", now=later)
+
+    assert "old-client" not in api_module._request_log
+    assert "new-client" in api_module._request_log
+
+
 def test_chat_rate_limit_resets_after_the_window_elapses(monkeypatch):
     monkeypatch.setattr(api_module, "RATE_LIMIT_PER_HOUR", 1)
 

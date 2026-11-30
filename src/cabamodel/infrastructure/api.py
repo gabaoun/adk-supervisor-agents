@@ -29,26 +29,46 @@ app.mount("/ui", StaticFiles(directory=_STATIC_DIR, html=True), name="ui")
 # a single caller burning the quota. Single-process, resets on restart -
 # acceptable for a free-tier demo deployment, not meant for production scale.
 RATE_LIMIT_PER_HOUR = int(os.getenv("CHAT_RATE_LIMIT_PER_HOUR", "5"))
+# Number of reverse proxies in front of the app that APPEND to X-Forwarded-For.
+# 0 = no proxy: key on the socket address and ignore the header entirely.
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
 _RATE_LIMIT_WINDOW_SECONDS = 3600
 _request_log: dict[str, list[float]] = defaultdict(list)
 
 
 def _client_id(request: Request) -> str:
-    # Render (and any reverse proxy) puts every request's real client.host as
-    # the proxy's own internal address, so a plain socket-IP key collapses
-    # every visitor into one shared bucket - one active user exhausts the
-    # quota for everyone else. X-Forwarded-For's first hop is the actual
-    # client; only fall back to the socket IP for direct/local connections.
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    # Behind a reverse proxy (Render) the socket address is the proxy's, so
+    # every visitor would share one bucket. X-Forwarded-For fixes that, but
+    # only its RIGHTMOST entries are trustworthy: Render appends to whatever
+    # header the client sent instead of replacing it, so the first entry is
+    # attacker-controlled and keying on it lets anyone dodge the limit by
+    # sending a fresh fake IP per request. With N trusted proxies, the entry
+    # N positions from the right is the address the outermost proxy saw.
+    socket_ip = request.client.host if request.client else "unknown"
+    if TRUSTED_PROXY_HOPS <= 0:
+        return socket_ip
+    forwarded = [
+        hop.strip()
+        for header in request.headers.getlist("x-forwarded-for")
+        for hop in header.split(",")
+        if hop.strip()
+    ]
+    if len(forwarded) < TRUSTED_PROXY_HOPS:
+        return socket_ip
+    return forwarded[-TRUSTED_PROXY_HOPS]
+
+
+def _evict_idle_clients(window_start: float) -> None:
+    """Drop clients with no request inside the window so the dict cannot grow unbounded."""
+    for key in [k for k, ts in _request_log.items() if not ts or ts[-1] <= window_start]:
+        del _request_log[key]
 
 
 def _check_rate_limit(client_id: str, now: float | None = None) -> None:
     now = time.time() if now is None else now
     window_start = now - _RATE_LIMIT_WINDOW_SECONDS
-    recent = [t for t in _request_log[client_id] if t > window_start]
+    _evict_idle_clients(window_start)
+    recent = [t for t in _request_log.get(client_id, []) if t > window_start]
     if len(recent) >= RATE_LIMIT_PER_HOUR:
         _request_log[client_id] = recent
         raise HTTPException(

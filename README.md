@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="docs/hero.png" alt="CabaModel Hero Image" width="100%">
+  <img src="docs/hero.png" alt="adk-supervisor-agents hero image" width="100%">
 </div>
 
-# CabaModel: Gemini Supervisor Agent on Google ADK
+# adk-supervisor-agents: Gemini Supervisor Agent on Google ADK
 
 <p align="center">
-  <img src="https://github.com/gabaoun/CabaModel/actions/workflows/ci.yml/badge.svg" />
+  <img src="https://github.com/gabaoun/adk-supervisor-agents/actions/workflows/ci.yml/badge.svg" />
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=for-the-badge" />
   <img src="https://img.shields.io/badge/Python-3.14+-3776AB?style=for-the-badge&logo=python&logoColor=white" />
   <img src="https://img.shields.io/badge/Powered_by-Gemini-blue?style=for-the-badge&logo=google-gemini" />
@@ -66,8 +66,8 @@ cold starts can take ~1 min; 5 requests/hour per client). Swagger at
 ## Quickstart
 
 ```bash
-git clone https://github.com/gabaoun/CabaModel.git
-cd CabaModel
+git clone https://github.com/gabaoun/adk-supervisor-agents.git
+cd adk-supervisor-agents
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
 pip install -e ".[test]"
@@ -122,7 +122,7 @@ flowchart TD
 ```
 
 ```text
-CabaModel/
+adk-supervisor-agents/
 ├── main.py                              # local entry point (env check + uvicorn)
 ├── render.yaml                          # Render blueprint
 ├── src/cabamodel/

@@ -52,7 +52,7 @@ supervisor_config = AgentConfig(
     name="Supervisor_Agent",
     # gemini-1.5-* models are retired; the previous "gemini-1.5-pro" primary
     # (and "gemini-1.5-flash" fallback) can only answer 404.
-    model="gemini-flash-latest",
+    model="gemini-3.5-flash-lite",
     description="The main intelligent routing agent that delegates tasks to specialized sub-agents.",
     instruction="""You are the master Supervisor Agent. Your job is to understand the user's request
     and decide which sub-agent is best suited to handle it. You have access to tools that can invoke

@@ -30,6 +30,15 @@ def is_quota_error(exc: BaseException) -> bool:
     return _status_code(exc) == 429
 
 
+def _is_daily_quota(exc: BaseException) -> bool:
+    """True when the per-day quota is spent: waiting a few seconds cannot help.
+
+    Read from the structured `quotaId` in the error payload, e.g.
+    "GenerateRequestsPerDayPerProjectPerModel-FreeTier".
+    """
+    return is_quota_error(exc) and "PerDay" in str(getattr(exc, "details", ""))
+
+
 def is_transient_error(exc: BaseException) -> bool:
     """True for failures worth retrying: 429, 5xx, timeouts and dropped connections.
 
@@ -38,6 +47,8 @@ def is_transient_error(exc: BaseException) -> bool:
     """
     if isinstance(exc, (TimeoutError, ConnectionError)):
         return True
+    if _is_daily_quota(exc):
+        return False
     return _status_code(exc) in _RETRYABLE_STATUS
 
 

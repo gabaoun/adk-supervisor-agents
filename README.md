@@ -38,7 +38,7 @@ cold starts can take ~1 min; 5 requests/hour per client). Swagger at
   `google-genai` error's status code, not by matching message text), `TimeoutError` and
   `ConnectionError`. 400/401/403 and our own bugs fail fast.
 - **Model fallback.** If the primary model returns 404 or still returns 5xx after the retries, the
-  run is attempted once on `gemini-flash-lite-latest`. Quota errors (429) do not fall back.
+  run is attempted once on `gemini-flash-lite-latest`. Quota errors (429) do not fall back, and a spent daily quota is not retried.
 - **Graceful sub-agent failure.** If a sub-agent fails, its tool returns a short "unavailable"
   message to the supervisor instead of failing the whole turn.
 - **Proper HTTP errors.** Failures are re-raised, never returned as a 200 with error text. `/chat`
@@ -142,9 +142,9 @@ adk-supervisor-agents/
 
 | Agent                 | Model                 | Tools                                        |
 | :-------------------- | :-------------------- | :------------------------------------------- |
-| `Supervisor_Agent`    | `gemini-flash-latest` | `ask_temporal_agent`, `ask_c4b4_agent`       |
-| `Temporal_Tool_Agent` | `gemini-flash-latest` | `get_current_time`, `get_current_weekday`    |
-| `C4B4_Assistant`      | `gemini-flash-latest` | none                                         |
+| `Supervisor_Agent`    | `gemini-3.5-flash-lite` | `ask_temporal_agent`, `ask_c4b4_agent`       |
+| `Temporal_Tool_Agent` | `gemini-3.5-flash-lite` | `get_current_time`, `get_current_weekday`    |
+| `C4B4_Assistant`      | `gemini-3.5-flash-lite` | none                                         |
 
 Fallback model for all agents: `gemini-flash-lite-latest`.
 

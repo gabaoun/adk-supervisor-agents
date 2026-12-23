@@ -154,3 +154,16 @@ def test_error_classification_does_not_rely_on_message_text():
     # A message that merely mentions "500" or "429" must not be treated as transient.
     assert not is_transient_error(ValueError("limit is 500 tokens, got 429"))
     assert not is_quota_error(ValueError("429"))
+
+
+def test_spent_daily_quota_is_not_retried(monkeypatch):
+    violation = {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}
+    exc = errors.ClientError(
+        429, {"error": {"code": 429, "status": "X", "details": [{"violations": [violation]}]}}
+    )
+    calls = _install(monkeypatch, {"gemini-flash-latest": [exc]})
+
+    with pytest.raises(errors.ClientError):
+        asyncio.run(run_agent_async(_config(), "hi"))
+
+    assert calls == ["gemini-flash-latest"]

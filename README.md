@@ -19,9 +19,9 @@ tools, and a general support agent), then writes the final answer from their rep
 It is a compact portfolio project, not a general-purpose framework: three agents, one endpoint,
 in-memory sessions, single process.
 
-**Live Demo:** [cabamodel.onrender.com/ui](https://cabamodel.onrender.com/ui) (Render free tier,
+**Live Demo:** [adk-supervisor-agents.onrender.com/ui](https://adk-supervisor-agents.onrender.com/ui) (Render free tier,
 cold starts can take ~1 min; 5 requests/hour per client). Swagger at
-[/docs](https://cabamodel.onrender.com/docs).
+[/docs](https://adk-supervisor-agents.onrender.com/docs).
 
 ---
 

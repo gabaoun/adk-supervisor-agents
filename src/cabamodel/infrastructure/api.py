@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import time
@@ -14,6 +15,9 @@ from src.cabamodel.infrastructure.agent_service import is_quota_error, run_agent
 logger = logging.getLogger(__name__)
 
 QUOTA_RETRY_AFTER_SECONDS = 60
+# Retries and fallback can add up to minutes when the model is overloaded; a
+# visitor should get an answer or a clear error well before that.
+CHAT_TIMEOUT_SECONDS = float(os.getenv("CHAT_TIMEOUT_SECONDS", "45"))
 
 app = FastAPI(
     title="ADK Supervisor Agents API",
@@ -103,12 +107,20 @@ async def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
 
     try:
         # Route directly to the Supervisor - it decides which sub-agent to invoke
-        response = await run_agent_async(supervisor_config, request.message)
-        
+        response = await asyncio.wait_for(
+            run_agent_async(supervisor_config, request.message), CHAT_TIMEOUT_SECONDS
+        )
+
         return ChatResponse(
             response=response,
             agent_name=supervisor_config.name
         )
+    except TimeoutError:
+        logger.warning("Agent run exceeded %s seconds", CHAT_TIMEOUT_SECONDS)
+        raise HTTPException(
+            status_code=504,
+            detail="The model is taking too long to answer. Please try again in a minute.",
+        ) from None
     except Exception as exc:
         # Final boundary. The raw exception can carry provider payloads, model
         # names or key/project hints, so it goes to the server log only.

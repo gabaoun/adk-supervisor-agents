@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors
@@ -184,3 +186,17 @@ def test_chat_rate_limit_resets_after_the_window_elapses(monkeypatch):
         ]
 
     assert client.post("/chat", json={"message": "hi"}).status_code == 200
+
+
+def test_chat_gives_up_with_504_when_the_model_is_too_slow(monkeypatch):
+    async def slow_run_agent_async(config, message):
+        await asyncio.sleep(5)
+        return "too late"
+
+    monkeypatch.setattr(api_module, "run_agent_async", slow_run_agent_async)
+    monkeypatch.setattr(api_module, "CHAT_TIMEOUT_SECONDS", 0.05)
+
+    response = client.post("/chat", json={"message": "hi"})
+
+    assert response.status_code == 504
+    assert "taking too long" in response.json()["detail"]

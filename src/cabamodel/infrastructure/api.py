@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 QUOTA_RETRY_AFTER_SECONDS = 60
 
 app = FastAPI(
-    title="CabaModel API",
+    title="ADK Supervisor Agents API",
     description="REST interface for Gemini-Native agent orchestration (Level 2 Multi-Agent)",
     version="1.0.0"
 )
@@ -91,7 +91,7 @@ class ChatResponse(BaseModel):
 
 @app.get("/")
 async def root() -> dict[str, str]:
-    return {"message": "CabaModel API is running (Level 2)", "docs": "/docs", "ui": "/ui"}
+    return {"message": "ADK Supervisor Agents API is running", "docs": "/docs", "ui": "/ui"}
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest, http_request: Request) -> ChatResponse:

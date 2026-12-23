@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: cabamodel
+    name: adk-supervisor-agents
     runtime: python
     plan: free
     buildCommand: pip install -e .

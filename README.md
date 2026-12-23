@@ -159,7 +159,7 @@ Fallback model for all agents: `gemini-flash-lite-latest`.
 ```
 
 ```json
-{ "response": "It is currently 14:32:05 UTC.", "agent_name": "Supervisor_Agent" }
+{ "response": "It is currently 14:32:05 (Brasília time, UTC-3).", "agent_name": "Supervisor_Agent" }
 ```
 
 | Status | When |
